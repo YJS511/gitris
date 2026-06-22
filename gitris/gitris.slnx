@@ -1,0 +1,8 @@
+<Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="gitris.vcxproj" Id="fd21df6d-21b0-4e4b-b2e4-20a418e54495" />
+</Solution>

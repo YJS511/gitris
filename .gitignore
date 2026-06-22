@@ -1,0 +1,54 @@
+# Visual Studio workspace
+.vs/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+*.VC.db
+*.VC.VC.opendb
+*.opensdf
+*.sdf
+Browse.VC.db
+ipch/
+
+# Build output
+x64/
+ARM64/
+Debug/
+Release/
+bin/
+obj/
+*.exe
+*.dll
+*.lib
+*.exp
+
+# Compiler / linker intermediates
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.ipch
+*.tlog
+*.recipe
+*.Build.CppClean.log
+*.iobj
+*.ipdb
+*.lastbuildstate
+*.FileListAbsolute.txt
+
+# Visual Studio upgrade/migration logs
+UpgradeLog.htm
+UpgradeLog*.htm
+
+# Runtime-generated data (recreated on each launch)
+gitris_projects.txt
+gitris_theme.txt
+**/gitris_projects.txt
+**/gitris_theme.txt
+**/.gitris/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
