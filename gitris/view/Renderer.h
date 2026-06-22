@@ -27,4 +27,9 @@ ThemeKind CurrentTheme();
 const wchar_t* ThemeDisplayName(ThemeKind theme);
 void SetTheme(HWND hwnd, ThemeKind theme);
 
+// Draw a theme option row (preview tiles + name) for the settings theme tab.
+// Used from the owner-drawn theme buttons (WM_DRAWITEM).
+void DrawThemeOption(HDC dc, const RECT& area, ThemeKind theme,
+                     const wchar_t* name, bool selected);
+
 } // namespace GitrisView::Detail

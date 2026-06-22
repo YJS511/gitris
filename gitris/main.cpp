@@ -40,6 +40,65 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         return 0;
     }
 
+    case WM_NCCALCSIZE:
+        // Remove the non-client frame entirely so the (resizable) WS_THICKFRAME
+        // window stays borderless - the client area fills the whole window.
+        if (wParam) return 0;
+        break;
+
+    case WM_NCHITTEST: {
+        // Borderless resize: report the edge zones as resize handles. Everything
+        // else is client (the header/empty board still drives window moving).
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        ScreenToClient(hwnd, &pt);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        const int edge = 6;
+        bool onLeft   = pt.x < edge;
+        bool onRight  = pt.x >= rc.right  - edge;
+        bool onTop    = pt.y < edge;
+        bool onBottom = pt.y >= rc.bottom - edge;
+        if (onTop    && onLeft)  return HTTOPLEFT;
+        if (onTop    && onRight) return HTTOPRIGHT;
+        if (onBottom && onLeft)  return HTBOTTOMLEFT;
+        if (onBottom && onRight) return HTBOTTOMRIGHT;
+        if (onLeft)   return HTLEFT;
+        if (onRight)  return HTRIGHT;
+        if (onTop)    return HTTOP;
+        if (onBottom) return HTBOTTOM;
+        return HTCLIENT;
+    }
+
+    case WM_GETMINMAXINFO: {
+        // Keep mouse-resizing within the board's allowed column/row range.
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
+        GitrisView::GetBoardSizeLimits(&mmi->ptMinTrackSize, &mmi->ptMaxTrackSize);
+        return 0;
+    }
+
+    case WM_SIZING: {
+        // Snap the drag rectangle to whole board cells so there is no leftover
+        // empty border, adjusting whichever edge is being dragged.
+        auto* rect = reinterpret_cast<RECT*>(lParam);
+        int snapW = 0, snapH = 0;
+        GitrisView::SnapWindowSize(rect->right - rect->left,
+                                   rect->bottom - rect->top, &snapW, &snapH);
+        if (wParam == WMSZ_LEFT || wParam == WMSZ_TOPLEFT || wParam == WMSZ_BOTTOMLEFT)
+            rect->left = rect->right - snapW;
+        else
+            rect->right = rect->left + snapW;
+        if (wParam == WMSZ_TOP || wParam == WMSZ_TOPLEFT || wParam == WMSZ_TOPRIGHT)
+            rect->top = rect->bottom - snapH;
+        else
+            rect->bottom = rect->top + snapH;
+        return TRUE;
+    }
+
+    case WM_SIZE:
+        // Window resized: grow/shrink the board to fit the new client size.
+        GitrisView::FitBoardToClient(hwnd, LOWORD(lParam), HIWORD(lParam));
+        return 0;
+
     case WM_MOVING: {
         // Clamp the window rect so it cannot be dragged off any monitor.
         auto* rect = reinterpret_cast<RECT*>(lParam);
@@ -77,13 +136,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     case WM_KEYDOWN:
         // ESC quits immediately.
         if (wParam == VK_ESCAPE) { DestroyWindow(hwnd); return 0; }
-        // Ctrl+Arrow keys resize the board; Ctrl+0 resets to the default size.
-        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-            if (wParam == VK_LEFT)  { GitrisView::ResizeBoard(hwnd, -1,  0); return 0; }
-            if (wParam == VK_RIGHT) { GitrisView::ResizeBoard(hwnd,  1,  0); return 0; }
-            if (wParam == VK_UP)    { GitrisView::ResizeBoard(hwnd,  0, -1); return 0; }
-            if (wParam == VK_DOWN)  { GitrisView::ResizeBoard(hwnd,  0,  1); return 0; }
-            if (wParam == L'0')     { GitrisView::ResetBoardSize(hwnd);      return 0; }
+        // Ctrl+0 resets the board to its default size. (Resizing is done by
+        // dragging the window edges with the mouse.)
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0 && wParam == L'0') {
+            GitrisView::ResetBoardSize(hwnd);
+            return 0;
         }
         break;
 
@@ -186,7 +243,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE, _In_ PWSTR, _I
         WS_EX_TOOLWINDOW,
         wc.lpszClassName,
         L"Gitris - 파일 변경 블럭",
-        WS_POPUP,
+        WS_POPUP | WS_THICKFRAME,   // THICKFRAME enables mouse edge-resizing
         CW_USEDEFAULT, CW_USEDEFAULT,
         GitrisView::BoardWidth(),
         GitrisView::BoardHeight(),

@@ -226,6 +226,10 @@ void ProcessRenamePair(const std::wstring& oldRel, const std::wstring& newRel) {
     bool hadOld = Detail::GetSnapshot(oldRel, &oldSnapshot);
     Detail::RemoveSnapshot(oldRel);
     if (hadOld) Detail::UpdateSnapshot(newRel, oldSnapshot);
+    // A renamed folder carries its whole subtree: re-key the children's snapshots
+    // so later edits inside the folder still match their stored state.
+    if (hadOld && oldSnapshot.isDirectory)
+        Detail::RenameSnapshotSubtree(oldRel, newRel);
     ProcessFileEvent(newRel, FILE_ACTION_RENAMED_NEW_NAME);
 }
 
@@ -274,6 +278,16 @@ void ProcessFileEvent(const std::wstring& rel, DWORD action) {
     Snapshot after{};
     bool hasAfter = Detail::ReadFileSnapshot(fullPath, &after);
 
+    bool isDir = (hasAfter && after.isDirectory) || (hadBefore && before.isDirectory);
+
+    // A directory's LAST_WRITE bumps whenever its children change. Those child
+    // changes are already recorded as their own events, so a MODIFY on the folder
+    // itself is noise - just keep its snapshot fresh and emit no block.
+    if (isDir && IsModifyAction(action)) {
+        if (hasAfter) Detail::UpdateSnapshot(rel, after);
+        return;
+    }
+
     // For FILE_ACTION_ADDED, always emit a block even if the snapshot read
     // fails (race: OS fires the notification before the file is fully flushed).
     // For other actions, skip if we have no information at all.
@@ -291,23 +305,23 @@ void ProcessFileEvent(const std::wstring& rel, DWORD action) {
     if (hasAfter) Detail::UpdateSnapshot(rel, after);
     else          Detail::RemoveSnapshot(rel);
 
+    // Folders have no line content; their blocks always carry +0 -0.
     int plus = 0, minus = 0;
-    if      (hasAfter && hadBefore) ComputeLineDelta(before, after, &plus, &minus);
-    else if (hasAfter)              { plus  = after.lines;  }
-    else if (hadBefore)             { minus = before.lines; }
+    if (!isDir) {
+        if      (hasAfter && hadBefore) ComputeLineDelta(before, after, &plus, &minus);
+        else if (hasAfter)              { plus  = after.lines;  }
+        else if (hadBefore)             { minus = before.lines; }
+    }
 
     unsigned long long id   = Detail::AllocEventId();
     std::wstring       ts   = CurrentTimestampText();
     std::wstring       type = ActionText(action);
 
-    const Snapshot* snapSrc = hasAfter ? &after : (hadBefore ? &before : nullptr);
-    std::wstring    snap    = Detail::WriteSnapshotFile(id, rel, snapSrc);
-
     // Cross-layer call: notify the View to add a block.
     // Architectural note: ideally this would go through a registered callback,
     // but the direct call is acceptable at the current project scale.
-    GitrisView::AddFileEventBlock(action, type, id, ts, rel, plus, minus, snap);
-    Detail::AppendEvent(id, ts, type, rel, plus, minus, snap);
+    GitrisView::AddFileEventBlock(action, type, id, ts, rel, plus, minus, isDir);
+    Detail::AppendEvent(id, ts, type, rel, plus, minus, isDir);
     RememberEmittedEvent(rel, action);
     if (g_notifyWindow) PostMessageW(g_notifyWindow, kGitrisEventMessage, 0, 0);
 }
@@ -319,7 +333,8 @@ DWORD WINAPI WatchThreadProc(void*) {
     while (InterlockedCompareExchange(&g_running, TRUE, TRUE) == TRUE) {
         BOOL ok = ReadDirectoryChangesW(
             g_watchHandle, buf, sizeof(buf), TRUE,
-            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
             &returned, nullptr, nullptr);
 
         if (!ok) {

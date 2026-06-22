@@ -19,8 +19,17 @@ int BoardHeight();
 int HeaderHeight();
 
 void ApplyWindowRegion(HWND hwnd);
-void ResizeBoard(HWND hwnd, int columnDelta, int rowDelta);
 void ResetBoardSize(HWND hwnd);
+
+// Recompute the board's columns/rows from a pixel client size (user resized the
+// window with the mouse) and re-apply the rounded region.
+void FitBoardToClient(HWND hwnd, int clientWidth, int clientHeight);
+
+// Snap a desired window pixel size to the nearest whole-cell board size.
+void SnapWindowSize(int width, int height, int* outWidth, int* outHeight);
+
+// Report the min/max window size (in pixels) the board allows.
+void GetBoardSizeLimits(POINT* minTrack, POINT* maxTrack);
 
 // Update the hovered button state; only repaints the header when it changes.
 void         SetHoverPoint(HWND hwnd, int x, int y);
@@ -45,6 +54,6 @@ void AddFileEventBlock(
     const std::wstring& relativePath,
     int plus,
     int minus,
-    const std::wstring& snapshotRelative);
+    bool isDirectory);
 
 } // namespace GitrisView

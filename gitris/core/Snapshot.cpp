@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace GitrisCore {
@@ -23,7 +24,15 @@ void ScanDir(const std::wstring& watchDir, const std::wstring& relDir) {
         if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
         std::wstring rel = relDir.empty() ? fd.cFileName : JoinPath(relDir, fd.cFileName);
         if (ShouldIgnorePath(rel)) continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { ScanDir(watchDir, rel); continue; }
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            // Track folders too, so their later deletion/rename can be detected.
+            Snapshot dirSnap{};
+            dirSnap.isDirectory = true;
+            dirSnap.modified    = fd.ftLastWriteTime;
+            g_snapshots[rel]    = dirSnap;
+            ScanDir(watchDir, rel);
+            continue;
+        }
         Snapshot snap{};
         if (Detail::ReadFileSnapshot(JoinPath(watchDir, rel), &snap))
             g_snapshots[rel] = snap;
@@ -38,7 +47,18 @@ namespace Detail {
 bool ReadFileSnapshot(const std::wstring& fullPath, Snapshot* out) {
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (!GetFileAttributesExW(fullPath.c_str(), GetFileExInfoStandard, &data)) return false;
-    if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)                       return false;
+
+    // Directories are valid items: capture their presence (no content/line data)
+    // so create / delete / rename events can be raised for folders too.
+    if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        out->size            = 0;
+        out->lines           = 0;
+        out->modified        = data.ftLastWriteTime;
+        out->contentCaptured = false;
+        out->isDirectory     = true;
+        out->content.clear();
+        return true;
+    }
 
     LARGE_INTEGER fs{};
     fs.HighPart    = static_cast<LONG>(data.nFileSizeHigh);
@@ -47,6 +67,7 @@ bool ReadFileSnapshot(const std::wstring& fullPath, Snapshot* out) {
     out->modified  = data.ftLastWriteTime;
     out->lines     = 0;
     out->contentCaptured = false;
+    out->isDirectory     = false;
     out->content.clear();
 
     HANDLE f = CreateFileW(fullPath.c_str(), GENERIC_READ,
@@ -91,6 +112,21 @@ void UpdateSnapshot(const std::wstring& rel, const Snapshot& snap) {
 
 void RemoveSnapshot(const std::wstring& rel) {
     g_snapshots.erase(rel);
+}
+
+void RenameSnapshotSubtree(const std::wstring& oldDir, const std::wstring& newDir) {
+    std::wstring oldPrefix = oldDir + L"\\";
+    std::vector<std::pair<std::wstring, Snapshot>> moved;
+    for (auto it = g_snapshots.begin(); it != g_snapshots.end(); ) {
+        if (it->first.rfind(oldPrefix, 0) == 0) {
+            std::wstring suffix = it->first.substr(oldPrefix.size());
+            moved.emplace_back(newDir + L"\\" + suffix, it->second);
+            it = g_snapshots.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto& m : moved) g_snapshots[m.first] = std::move(m.second);
 }
 
 } // namespace Detail

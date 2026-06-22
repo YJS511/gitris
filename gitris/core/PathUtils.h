@@ -22,8 +22,6 @@ std::wstring ToLower(std::wstring value);
 
 // Used by Storage to build JSON log lines.
 std::string  JsonEscape(const std::wstring& value);
-// Used by Storage to build snapshot filenames.
-std::wstring SanitizeSnapshotName(const std::wstring& rel);
 // Used by Watcher to stamp events with local time.
 std::wstring CurrentTimestampText();
 

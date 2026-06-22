@@ -31,8 +31,9 @@ struct Block {
     std::wstring label;
     TileKind     kind     = TileKind::Modify;
     unsigned long long eventId = 0;
-    std::wstring timestamp, path, snapshot;
+    std::wstring timestamp, path;
     int plus = 0, minus = 0;
+    bool isDirectory = false;
 };
 
 namespace Detail {

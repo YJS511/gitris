@@ -96,17 +96,6 @@ std::string JsonEscape(const std::wstring& value) {
     return out;
 }
 
-std::wstring SanitizeSnapshotName(const std::wstring& rel) {
-    std::wstring r = rel;
-    for (wchar_t& ch : r) {
-        if (ch == L'\\' || ch == L'/' || ch == L':' || ch == L'*' || ch == L'?' ||
-            ch == L'"'  || ch == L'<' || ch == L'>' || ch == L'|')
-            ch = L'_';
-    }
-    if (r.size() > 120) r = r.substr(r.size() - 120);
-    return r;
-}
-
 std::wstring CurrentTimestampText() {
     SYSTEMTIME t{};
     GetLocalTime(&t);

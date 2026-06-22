@@ -11,7 +11,6 @@ namespace {
 CRITICAL_SECTION   g_storageLock;
 bool               g_initialized    = false;
 std::wstring       g_gitrisDir;
-std::wstring       g_snapshotDir;
 std::wstring       g_logPath;
 std::wstring       g_jsonlPath;
 unsigned long long g_nextEventId    = 1;
@@ -22,18 +21,6 @@ bool AppendUtf8File(const std::wstring& path, const std::string& text) {
     if (f == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
     BOOL ok = WriteFile(f, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
-    CloseHandle(f);
-    return ok == TRUE;
-}
-
-bool WriteBytesFile(const std::wstring& path, const std::vector<char>& bytes) {
-    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-                           nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
-    DWORD written = 0;
-    BOOL ok = TRUE;
-    if (!bytes.empty())
-        ok = WriteFile(f, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
     CloseHandle(f);
     return ok == TRUE;
 }
@@ -183,7 +170,8 @@ static bool ParseStoredEventLine(const std::string& line, GitrisCore::Detail::St
     if (!ExtractJsonString(line, "path", &event.path)) return false;
     ExtractJsonInt(line, "plus", &event.plus);
     ExtractJsonInt(line, "minus", &event.minus);
-    ExtractJsonString(line, "snapshot", &event.snapshot);
+    int dirFlag = 0;
+    if (ExtractJsonInt(line, "dir", &dirFlag)) event.isDirectory = (dirFlag != 0);
     if (event.path.empty() || event.type.empty()) return false;
     *out = event;
     return true;
@@ -208,11 +196,10 @@ void ShutdownStorage() {
 }
 
 bool SetupStorage(const std::wstring& watchDir) {
-    g_gitrisDir   = JoinPath(watchDir, L".gitris");
-    g_snapshotDir = JoinPath(g_gitrisDir, L"snapshots");
-    g_logPath     = JoinPath(g_gitrisDir, L"events.log");
-    g_jsonlPath   = JoinPath(g_gitrisDir, L"events.jsonl");
-    if (!EnsureDirectory(g_gitrisDir) || !EnsureDirectory(g_snapshotDir)) return false;
+    g_gitrisDir = JoinPath(watchDir, L".gitris");
+    g_logPath   = JoinPath(g_gitrisDir, L"events.log");
+    g_jsonlPath = JoinPath(g_gitrisDir, L"events.jsonl");
+    if (!EnsureDirectory(g_gitrisDir)) return false;
 
     EnterCriticalSection(&g_storageLock);
     g_nextEventId = CountLinesInFile(g_jsonlPath) + 1;
@@ -234,40 +221,28 @@ unsigned long long PeekNextEventId() {
     return v;
 }
 
-std::wstring WriteSnapshotFile(unsigned long long id,
-                               const std::wstring& rel,
-                               const Snapshot*     snap)
-{
-    if (!snap || !snap->contentCaptured) return L"";
-    std::wstring relPath = JoinPath(L"snapshots",
-                                    FormatEventId(id) + L"_" + SanitizeSnapshotName(rel));
-    std::wstring absPath = JoinPath(g_gitrisDir, relPath);
-    return WriteBytesFile(absPath, snap->content) ? relPath : L"";
-}
-
 void AppendEvent(unsigned long long  id,
                  const std::wstring& ts,
                  const std::wstring& type,
                  const std::wstring& rel,
                  int                 plus,
                  int                 minus,
-                 const std::wstring& snapshotPath)
+                 bool                isDirectory)
 {
     std::wstring logLine = L"[" + FormatEventId(id) + L"] " + ts +
                            L"  " + type + L"  " + rel +
                            L"  +" + std::to_wstring(plus) +
                            L" -"  + std::to_wstring(minus);
-    if (!snapshotPath.empty()) logLine += L"  snapshot=" + snapshotPath;
     AppendUtf8File(g_logPath, WideToUtf8(logLine + L"\r\n"));
 
     std::string json = "{";
-    json += "\"id\":"          + std::to_string(id);
-    json += ",\"time\":\""     + JsonEscape(ts)           + "\"";
-    json += ",\"type\":\""     + JsonEscape(type)         + "\"";
-    json += ",\"path\":\""     + JsonEscape(rel)          + "\"";
-    json += ",\"plus\":"       + std::to_string(plus);
-    json += ",\"minus\":"      + std::to_string(minus);
-    json += ",\"snapshot\":\"" + JsonEscape(snapshotPath) + "\"";
+    json += "\"id\":"      + std::to_string(id);
+    json += ",\"time\":\"" + JsonEscape(ts)   + "\"";
+    json += ",\"type\":\"" + JsonEscape(type) + "\"";
+    json += ",\"path\":\"" + JsonEscape(rel)  + "\"";
+    json += ",\"plus\":"   + std::to_string(plus);
+    json += ",\"minus\":"  + std::to_string(minus);
+    json += ",\"dir\":"    + std::string(isDirectory ? "1" : "0");
     json += "}\r\n";
     AppendUtf8File(g_jsonlPath, json);
 }

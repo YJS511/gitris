@@ -17,6 +17,7 @@ int          g_backgroundWidth = 0;
 int          g_backgroundHeight = 0;
 HFONT        g_headerFont    = nullptr;
 HFONT        g_gearFont      = nullptr;
+HFONT        g_themeFont     = nullptr;
 HeaderButton g_hoveredButton = HeaderButton::None;
 bool         g_alwaysOnTop   = false;
 Detail::ThemeKind g_theme    = Detail::ThemeKind::Blocks;
@@ -173,6 +174,10 @@ void RendererInit() {
         10, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    g_themeFont = CreateFontW(
+        16, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
 
     LoadTilesForTheme();
     LoadBackgroundForTheme();
@@ -183,6 +188,7 @@ void RendererShutdown() {
     ReleaseBackgroundTile();
     if (g_headerFont) { DeleteObject(g_headerFont); g_headerFont = nullptr; }
     if (g_gearFont)   { DeleteObject(g_gearFont);   g_gearFont   = nullptr; }
+    if (g_themeFont)  { DeleteObject(g_themeFont);  g_themeFont  = nullptr; }
 }
 
 void DrawHeader(HDC dc, int boardWidth) {
@@ -374,6 +380,72 @@ void SetTheme(HWND hwnd, ThemeKind theme) {
     LoadBackgroundForTheme();
     SaveThemeSelection();
     if (hwnd) InvalidateRect(hwnd, nullptr, TRUE);
+}
+
+void DrawThemeOption(HDC dc, const RECT& area, ThemeKind theme,
+                     const wchar_t* name, bool selected) {
+    int h = area.bottom - area.top;
+
+    // Background: tile the theme's background.bmp; fall back to a solid colour.
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bg = LoadBitmapAsset(
+        GitrisCore::JoinPath(ThemeDirectory(theme), L"background.bmp"), 0, 0);
+    if (bg && mem) {
+        BITMAP bm{};
+        if (GetObjectW(bg, sizeof(bm), &bm) != 0 && bm.bmWidth > 0 && bm.bmHeight > 0) {
+            HGDIOBJ ob = SelectObject(mem, bg);
+            for (int yy = area.top; yy < area.bottom; yy += bm.bmHeight)
+                for (int xx = area.left; xx < area.right; xx += bm.bmWidth)
+                    BitBlt(dc, xx, yy, bm.bmWidth, bm.bmHeight, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, ob);
+        }
+    } else {
+        HBRUSH b = CreateSolidBrush(RGB(46, 52, 72));
+        RECT r = area; FillRect(dc, &r, b); DeleteObject(b);
+    }
+    if (bg) DeleteObject(bg);
+
+    // Representative block sprites - the theme's "main image".
+    const wchar_t* tiles[] = { L"add.bmp", L"modify.bmp", L"delete.bmp",
+                               L"rename.bmp", L"mixed.bmp" };
+    constexpr int kTile = 26;
+    constexpr int kGap  = 5;
+    int sx = area.left + 12;
+    int sy = area.top + (h - kTile) / 2;
+    for (int i = 0; i < 5 && mem; ++i) {
+        HBITMAP t = LoadBitmapAsset(
+            GitrisCore::JoinPath(ThemeBlocksDirectory(theme), tiles[i]), kTile, kTile);
+        if (t) {
+            HGDIOBJ ot = SelectObject(mem, t);
+            TransparentBlt(dc, sx + i * (kTile + kGap), sy, kTile, kTile,
+                           mem, 0, 0, kTile, kTile, kTileTransparentColor);
+            SelectObject(mem, ot);
+            DeleteObject(t);
+        }
+    }
+    if (mem) DeleteDC(mem);
+
+    // Theme name with a 1px shadow for readability over any background.
+    int textX = area.left + 12 + 5 * (kTile + kGap) + 12;
+    RECT tr = { textX, area.top, area.right - 10, area.bottom };
+    HGDIOBJ of = SelectObject(dc, g_themeFont ? g_themeFont : g_headerFont);
+    SetBkMode(dc, TRANSPARENT);
+    RECT sh = tr; sh.left += 1; sh.top += 1;
+    SetTextColor(dc, RGB(15, 18, 28));
+    DrawTextW(dc, name, -1, &sh, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SetTextColor(dc, RGB(245, 248, 255));
+    DrawTextW(dc, name, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SelectObject(dc, of);
+
+    // Border: bright accent when this is the active theme.
+    HPEN pen = CreatePen(PS_SOLID, selected ? 2 : 1,
+                         selected ? RGB(120, 190, 255) : RGB(70, 80, 105));
+    HGDIOBJ op  = SelectObject(dc, pen);
+    HGDIOBJ obr = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Rectangle(dc, area.left + 1, area.top + 1, area.right - 1, area.bottom - 1);
+    SelectObject(dc, obr);
+    SelectObject(dc, op);
+    DeleteObject(pen);
 }
 
 } // namespace Detail

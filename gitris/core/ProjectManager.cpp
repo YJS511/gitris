@@ -138,7 +138,7 @@ void RestoreCurrentProjectHistoryToBoard() {
             event.path,
             event.plus,
             event.minus,
-            event.snapshot);
+            event.isDirectory);
     }
 }
 

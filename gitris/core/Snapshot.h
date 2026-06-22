@@ -14,12 +14,14 @@ struct Snapshot {
     int       lines           = 0;
     FILETIME  modified        = {};
     bool      contentCaptured = false;
+    bool      isDirectory     = false;
     std::vector<char> content;
 };
 
 namespace Detail {
 
 // Read size, line count, and content (<= 2 MB) from disk into *out.
+// Directories are captured too (isDirectory = true, no content).
 bool ReadFileSnapshot(const std::wstring& fullPath, Snapshot* out);
 
 // Walk the entire watch directory tree and populate the in-memory snapshot map.
@@ -29,6 +31,9 @@ void LoadAllSnapshots(const std::wstring& watchDir);
 bool GetSnapshot(const std::wstring& rel, Snapshot* out);
 void UpdateSnapshot(const std::wstring& rel, const Snapshot& snap);
 void RemoveSnapshot(const std::wstring& rel);
+
+// Re-key every snapshot under oldDir\ to newDir\ (used when a folder is renamed).
+void RenameSnapshotSubtree(const std::wstring& oldDir, const std::wstring& newDir);
 
 } // namespace Detail
 } // namespace GitrisCore

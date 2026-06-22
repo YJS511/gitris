@@ -62,7 +62,9 @@ constexpr int kNavWidth = 118;
 constexpr int kGap      = 10;
 constexpr int kPad      = 10;
 
-HWND g_settingsWnd = nullptr;
+HWND  g_settingsWnd  = nullptr;
+HFONT g_settingsFont = nullptr;   // Segoe UI for general controls
+HFONT g_logFont      = nullptr;   // monospace for the event log
 SettingsTab g_currentTab = SettingsTab::Projects;
 
 // ---------- Refresh helpers ----------
@@ -77,11 +79,12 @@ void RefreshProjectListbox(HWND listbox) {
 }
 
 void RefreshThemeButtons(HWND hwnd) {
-    Detail::ThemeKind cur = Detail::CurrentTheme();
-    CheckDlgButton(hwnd, IDC_THEME_BTN_0, cur == Detail::ThemeKind::Blocks      ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwnd, IDC_THEME_BTN_1, cur == Detail::ThemeKind::MonsterBall ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwnd, IDC_THEME_BTN_2, cur == Detail::ThemeKind::Ancient     ? BST_CHECKED : BST_UNCHECKED);
-    CheckDlgButton(hwnd, IDC_THEME_BTN_3, cur == Detail::ThemeKind::Rpg         ? BST_CHECKED : BST_UNCHECKED);
+    // Theme buttons are owner-drawn; repaint them so the active one updates
+    // its highlight (selection state comes from Detail::CurrentTheme()).
+    for (int id = IDC_THEME_BTN_0; id <= IDC_THEME_BTN_3; ++id) {
+        HWND btn = GetDlgItem(hwnd, id);
+        if (btn) InvalidateRect(btn, nullptr, TRUE);
+    }
 }
 
 void RefreshLogText(HWND hwnd) {
@@ -158,46 +161,55 @@ void LayoutSettings(HWND hwnd) {
     MoveControl(hwnd, IDC_BTN_REMOVE, rightX + addW + 4,        bottomY, smW,  28);
     MoveControl(hwnd, IDC_BTN_SWITCH, rightX + addW + smW + 8,  bottomY, smW,  28);
 
-    // Theme tab — 2×2 그리드
-    int themeColW = (rightW - 8) / 2;
-    int themeColX = rightX + themeColW + 8;
-    constexpr int kThemeBtnH = 36;
-    MoveControl(hwnd, IDC_THEME_LABEL,  rightX,   14, rightW,    20);
-    MoveControl(hwnd, IDC_THEME_BTN_0,  rightX,   44, themeColW, kThemeBtnH);
-    MoveControl(hwnd, IDC_THEME_BTN_1,  themeColX,44, themeColW, kThemeBtnH);
-    MoveControl(hwnd, IDC_THEME_BTN_2,  rightX,   44 + kThemeBtnH + 8, themeColW, kThemeBtnH);
-    MoveControl(hwnd, IDC_THEME_BTN_3,  themeColX,44 + kThemeBtnH + 8, themeColW, kThemeBtnH);
+    // Theme tab — full-width preview rows (image + name), one per theme
+    constexpr int kThemeRowH   = 52;
+    constexpr int kThemeRowGap = 10;
+    MoveControl(hwnd, IDC_THEME_LABEL, rightX, 14, rightW, 20);
+    int themeY = 44;
+    MoveControl(hwnd, IDC_THEME_BTN_0, rightX, themeY, rightW, kThemeRowH); themeY += kThemeRowH + kThemeRowGap;
+    MoveControl(hwnd, IDC_THEME_BTN_1, rightX, themeY, rightW, kThemeRowH); themeY += kThemeRowH + kThemeRowGap;
+    MoveControl(hwnd, IDC_THEME_BTN_2, rightX, themeY, rightW, kThemeRowH); themeY += kThemeRowH + kThemeRowGap;
+    MoveControl(hwnd, IDC_THEME_BTN_3, rightX, themeY, rightW, kThemeRowH);
 
     // Logs tab — 라벨·버튼 y=10 통일
     MoveControl(hwnd, IDC_LOG_LABEL,   rightX,               10, rightW - 96, 20);
     MoveControl(hwnd, IDC_BTN_REFRESH, rightX + rightW - 84, 10, 84,          28);
     MoveControl(hwnd, IDC_LOG_EDIT,    rightX,               44, rightW, rightH - 44);
 
-    // Info tab — 라벨 90px, 행 간격 26px 통일, 체크박스 rightW
-    constexpr int kRowH   = 22;
-    constexpr int kLabelW = 90;
-    int valX = rightX + kLabelW + 6;
-    int valW = rightW - kLabelW - 6;
-    int iy   = 12;
+    // Info tab — all rows left-aligned with a small left margin; labels and the
+    // checkbox share the same left edge so nothing sticks out.
+    constexpr int kRowH    = 24;   // row height (text vertically centered)
+    constexpr int kStep    = 28;   // row pitch
+    constexpr int kSepStep = 18;   // pitch for separator rows
+    constexpr int kLabelW  = 84;
+    constexpr int kInfoPad = 8;    // left padding for the whole info tab
+    int infoX = rightX + kInfoPad;
+    int infoW = rc.right - infoX - kPad;
+    int valX  = infoX + kLabelW + 12;
+    int valW  = rc.right - valX - kPad;
+    int iy    = 16;
 
-    MoveControl(hwnd, IDC_INFO_WATCH_L,  rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_WATCH_V,  valX,   iy, valW,    kRowH); iy += 26;
-    MoveControl(hwnd, IDC_INFO_STORE_L,  rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_STORE_V,  valX,   iy, valW,    kRowH); iy += 26;
-    MoveControl(hwnd, IDC_INFO_SEP1,     rightX, iy, rightW,  8);     iy += 16;
-    MoveControl(hwnd, IDC_INFO_BOARD_L,  rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_BOARD_V,  valX,   iy, valW,    kRowH); iy += 26;
-    MoveControl(hwnd, IDC_INFO_BLOCKS_L, rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_BLOCKS_V, valX,   iy, valW,    kRowH); iy += 26;
-    MoveControl(hwnd, IDC_INFO_NEXTID_L, rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_NEXTID_V, valX,   iy, valW,    kRowH); iy += 26;
-    MoveControl(hwnd, IDC_INFO_SEP2,     rightX, iy, rightW,  8);     iy += 16;
-    MoveControl(hwnd, IDC_INFO_TOPMOST,  rightX, iy, rightW,  22);    iy += 26;
-    MoveControl(hwnd, IDC_INFO_SEP3,     rightX, iy, rightW,  8);     iy += 16;
-    MoveControl(hwnd, IDC_INFO_TEAM_L,   rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_TEAM_V,   valX,   iy, valW,    kRowH); iy += 26;
-    MoveControl(hwnd, IDC_INFO_DEPT_L,   rightX, iy, kLabelW, kRowH);
-    MoveControl(hwnd, IDC_INFO_DEPT_V,   valX,   iy, valW,    kRowH);
+    auto row = [&](int labelId, int valueId) {
+        MoveControl(hwnd, labelId, infoX, iy, kLabelW, kRowH);
+        MoveControl(hwnd, valueId, valX,  iy, valW,    kRowH);
+        iy += kStep;
+    };
+    auto sep = [&](int sepId) {
+        MoveControl(hwnd, sepId, infoX, iy + 4, infoW, 2);
+        iy += kSepStep;
+    };
+
+    row(IDC_INFO_WATCH_L,  IDC_INFO_WATCH_V);
+    row(IDC_INFO_STORE_L,  IDC_INFO_STORE_V);
+    sep(IDC_INFO_SEP1);
+    row(IDC_INFO_BOARD_L,  IDC_INFO_BOARD_V);
+    row(IDC_INFO_BLOCKS_L, IDC_INFO_BLOCKS_V);
+    row(IDC_INFO_NEXTID_L, IDC_INFO_NEXTID_V);
+    sep(IDC_INFO_SEP2);
+    MoveControl(hwnd, IDC_INFO_TOPMOST, infoX, iy, infoW, kRowH); iy += kStep;
+    sep(IDC_INFO_SEP3);
+    row(IDC_INFO_TEAM_L,   IDC_INFO_TEAM_V);
+    row(IDC_INFO_DEPT_L,   IDC_INFO_DEPT_V);
 }
 
 // ---------- Tab switching ----------
@@ -327,19 +339,19 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>((INT_PTR)IDC_THEME_LABEL), hInst, nullptr);
         CreateWindowExW(0, L"BUTTON", L"블럭",
-            WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>((INT_PTR)IDC_THEME_BTN_0), hInst, nullptr);
         CreateWindowExW(0, L"BUTTON", L"몬스터볼",
-            WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>((INT_PTR)IDC_THEME_BTN_1), hInst, nullptr);
         CreateWindowExW(0, L"BUTTON", L"고대 생물",
-            WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>((INT_PTR)IDC_THEME_BTN_2), hInst, nullptr);
         CreateWindowExW(0, L"BUTTON", L"RPG 아이템",
-            WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | BS_PUSHLIKE,
+            WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
             0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>((INT_PTR)IDC_THEME_BTN_3), hInst, nullptr);
 
@@ -361,13 +373,13 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         // Info tab controls
         auto mkInfoLabel = [&](int id, const wchar_t* txt) {
             CreateWindowExW(0, L"STATIC", txt,
-                WS_CHILD | WS_VISIBLE | SS_RIGHT,
+                WS_CHILD | WS_VISIBLE | SS_LEFT | SS_CENTERIMAGE,
                 0, 0, 0, 0, hwnd,
                 reinterpret_cast<HMENU>((INT_PTR)id), hInst, nullptr);
         };
         auto mkInfoValue = [&](int id) {
             CreateWindowExW(0, L"STATIC", L"",
-                WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS,
+                WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS | SS_CENTERIMAGE,
                 0, 0, 0, 0, hwnd,
                 reinterpret_cast<HMENU>((INT_PTR)id), hInst, nullptr);
         };
@@ -402,6 +414,25 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         mkInfoLabel(IDC_INFO_DEPT_L, L"소속");
         mkInfoValue(IDC_INFO_DEPT_V);
 
+        // Give every control a proper UI font (controls default to the old
+        // bitmap system font otherwise), then a monospace font for the log.
+        if (!g_settingsFont)
+            g_settingsFont = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        if (!g_logFont)
+            g_logFont = CreateFontW(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+
+        EnumChildWindows(hwnd, [](HWND child, LPARAM font) -> BOOL {
+            SendMessageW(child, WM_SETFONT, static_cast<WPARAM>(font), TRUE);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(g_settingsFont));
+
+        if (HWND logEdit = GetDlgItem(hwnd, IDC_LOG_EDIT))
+            SendMessageW(logEdit, WM_SETFONT, reinterpret_cast<WPARAM>(g_logFont), TRUE);
+
         LayoutSettings(hwnd);
         SelectTab(hwnd, g_currentTab);
         return 0;
@@ -414,6 +445,35 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_SHOWWINDOW:
         if (wParam) SelectTab(hwnd, g_currentTab);
         return 0;
+
+    case WM_DRAWITEM: {
+        auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
+        Detail::ThemeKind tk;
+        const wchar_t*    name;
+        switch (dis->CtlID) {
+        case IDC_THEME_BTN_0: tk = Detail::ThemeKind::Blocks;      name = L"블럭";       break;
+        case IDC_THEME_BTN_1: tk = Detail::ThemeKind::MonsterBall; name = L"몬스터볼";   break;
+        case IDC_THEME_BTN_2: tk = Detail::ThemeKind::Ancient;     name = L"고대 생물";  break;
+        case IDC_THEME_BTN_3: tk = Detail::ThemeKind::Rpg;         name = L"RPG 아이템"; break;
+        default: return FALSE;
+        }
+        Detail::DrawThemeOption(dis->hDC, dis->rcItem, tk, name,
+                                tk == Detail::CurrentTheme());
+        return TRUE;
+    }
+
+    case WM_CTLCOLORSTATIC: {
+        // The read-only log edit defaults to a grey (3DFACE) background; force
+        // it white so the log content area reads as a clean text panel.
+        HWND ctrl = reinterpret_cast<HWND>(lParam);
+        if (GetDlgCtrlID(ctrl) == IDC_LOG_EDIT) {
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, RGB(20, 20, 20));
+            SetBkColor(hdc, RGB(255, 255, 255));
+            return reinterpret_cast<LRESULT>(GetStockObject(WHITE_BRUSH));
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
 
     case WM_COMMAND: {
         HWND mainWnd = reinterpret_cast<HWND>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -508,6 +568,12 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 
     case WM_CLOSE:
         ShowWindow(hwnd, SW_HIDE);
+        return 0;
+
+    case WM_DESTROY:
+        if (g_settingsFont) { DeleteObject(g_settingsFont); g_settingsFont = nullptr; }
+        if (g_logFont)      { DeleteObject(g_logFont);      g_logFont      = nullptr; }
+        g_settingsWnd = nullptr;
         return 0;
 
     default:

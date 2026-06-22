@@ -52,22 +52,34 @@ void ApplyWindowRegion(HWND hwnd) {
     if (rgn && SetWindowRgn(hwnd, rgn, TRUE) == 0) DeleteObject(rgn);
 }
 
-void ResizeBoard(HWND hwnd, int columnDelta, int rowDelta) {
-    int nc = std::clamp(Detail::GetColumns() + columnDelta, kMinColumns, kMaxColumns);
-    int nr = std::clamp(Detail::GetRows()    + rowDelta,    kMinRows,    kMaxRows);
-    if (nc == Detail::GetColumns() && nr == Detail::GetRows()) return;
+void FitBoardToClient(HWND hwnd, int clientWidth, int clientHeight) {
+    int nc = std::clamp(clientWidth / kCell,                     kMinColumns, kMaxColumns);
+    int nr = std::clamp((clientHeight - kHeaderHeight) / kCell,  kMinRows,    kMaxRows);
+    if (nc != Detail::GetColumns() || nr != Detail::GetRows()) {
+        Detail::BoardResize(nc, nr); // atomically updates columns, rows, and reflows
+        InvalidateRect(hwnd, nullptr, TRUE);
+    }
+    ApplyWindowRegion(hwnd);
+}
 
-    Detail::BoardResize(nc, nr); // atomically updates columns, rows, and reflows
+void SnapWindowSize(int width, int height, int* outWidth, int* outHeight) {
+    int nc = std::clamp((width + kCell / 2) / kCell,                      kMinColumns, kMaxColumns);
+    int nr = std::clamp((height - kHeaderHeight + kCell / 2) / kCell,     kMinRows,    kMaxRows);
+    if (outWidth)  *outWidth  = nc * kCell;
+    if (outHeight) *outHeight = kHeaderHeight + nr * kCell;
+}
 
+void GetBoardSizeLimits(POINT* minTrack, POINT* maxTrack) {
+    if (minTrack) { minTrack->x = kMinColumns * kCell; minTrack->y = kHeaderHeight + kMinRows * kCell; }
+    if (maxTrack) { maxTrack->x = kMaxColumns * kCell; maxTrack->y = kHeaderHeight + kMaxRows * kCell; }
+}
+
+void ResetBoardSize(HWND hwnd) {
+    Detail::BoardResize(kDefaultColumns, kDefaultRows);
     SetWindowPos(hwnd, nullptr, 0, 0, BoardWidth(), BoardHeight(),
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     ApplyWindowRegion(hwnd);
     InvalidateRect(hwnd, nullptr, TRUE);
-}
-
-void ResetBoardSize(HWND hwnd) {
-    ResizeBoard(hwnd, kDefaultColumns - Detail::GetColumns(),
-                      kDefaultRows    - Detail::GetRows());
 }
 
 // -- Header hit-testing and hover ----------------------------------------------
@@ -150,18 +162,18 @@ void AddFileEventBlock(
     const std::wstring& timestamp,
     const std::wstring& relativePath,
     int plus, int minus,
-    const std::wstring& snapshotRelative)
+    bool isDirectory)
 {
     Block b;
-    b.color     = Detail::ColorForChange(action, plus, minus);
-    b.label     = actionText;
-    b.kind      = Detail::TileKindForChange(action, plus, minus);
-    b.eventId   = eventId;
-    b.timestamp = timestamp;
-    b.path      = relativePath;
-    b.plus      = plus;
-    b.minus     = minus;
-    b.snapshot  = snapshotRelative;
+    b.color       = Detail::ColorForChange(action, plus, minus);
+    b.label       = actionText;
+    b.kind        = Detail::TileKindForChange(action, plus, minus);
+    b.eventId     = eventId;
+    b.timestamp   = timestamp;
+    b.path        = relativePath;
+    b.plus        = plus;
+    b.minus       = minus;
+    b.isDirectory = isDirectory;
 
     Detail::BoardAddBlock(b);
 }

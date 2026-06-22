@@ -17,7 +17,7 @@ struct StoredEvent {
     std::wstring path;
     int plus = 0;
     int minus = 0;
-    std::wstring snapshot;
+    bool isDirectory = false;
 };
 
 void InitStorage();
@@ -33,12 +33,6 @@ unsigned long long AllocEventId();
 // Return the current next event ID without incrementing (thread-safe).
 unsigned long long PeekNextEventId();
 
-// Write a snapshot blob to .gitris/snapshots/ and return the relative path,
-// or an empty string if the snapshot has no captured content.
-std::wstring WriteSnapshotFile(unsigned long long id,
-                               const std::wstring& rel,
-                               const Snapshot*     snap);
-
 // Append one event record to events.log and events.jsonl.
 void AppendEvent(unsigned long long  id,
                  const std::wstring& ts,
@@ -46,7 +40,7 @@ void AppendEvent(unsigned long long  id,
                  const std::wstring& rel,
                  int                 plus,
                  int                 minus,
-                 const std::wstring& snapshotPath);
+                 bool                isDirectory);
 
 bool LoadStoredEvents(std::vector<StoredEvent>* out);
 std::wstring ReadLogText();
