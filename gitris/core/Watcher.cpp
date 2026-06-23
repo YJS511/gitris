@@ -13,12 +13,6 @@
 namespace GitrisCore {
 namespace {
 
-HWND          g_notifyWindow = nullptr;
-HANDLE        g_watchHandle  = INVALID_HANDLE_VALUE;
-HANDLE        g_watchThread  = nullptr;
-volatile LONG g_running      = FALSE;
-std::wstring  g_watchDir;
-
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 
@@ -26,8 +20,48 @@ constexpr int kSnapshotSettleMs     = 90;
 constexpr int kRecentAddSuppressMs  = 5000;
 constexpr int kRecentModSuppressMs  = 1500;
 
-std::map<std::wstring, TimePoint> g_recentAdds;
-std::map<std::wstring, TimePoint> g_recentMods;
+struct WatchContext {
+    std::wstring  directory;
+    HANDLE        watchHandle = INVALID_HANDLE_VALUE;
+    HANDLE        thread      = nullptr;
+    volatile LONG running     = FALSE;
+    Detail::StorageState storage;
+    std::map<std::wstring, TimePoint> recentAdds;
+    std::map<std::wstring, TimePoint> recentMods;
+};
+
+HWND         g_notifyWindow = nullptr;
+std::wstring g_watchDir;
+std::vector<WatchContext*> g_watchers;
+SRWLOCK      g_stateLock = SRWLOCK_INIT;
+
+bool SamePath(const std::wstring& a, const std::wstring& b) {
+    return ToLower(a) == ToLower(b);
+}
+
+HWND NotifyWindow() {
+    AcquireSRWLockShared(&g_stateLock);
+    HWND hwnd = g_notifyWindow;
+    ReleaseSRWLockShared(&g_stateLock);
+    return hwnd;
+}
+
+std::wstring ActiveWatchDirectory() {
+    AcquireSRWLockShared(&g_stateLock);
+    std::wstring dir = g_watchDir;
+    ReleaseSRWLockShared(&g_stateLock);
+    return dir;
+}
+
+bool IsActiveWatchDirectory(const std::wstring& directory) {
+    return SamePath(directory, ActiveWatchDirectory());
+}
+
+WatchContext* FindWatcherLocked(const std::wstring& directory) {
+    for (WatchContext* ctx : g_watchers)
+        if (ctx && SamePath(ctx->directory, directory)) return ctx;
+    return nullptr;
+}
 
 bool IsRenameAction(DWORD action) {
     return action == FILE_ACTION_RENAMED_OLD_NAME ||
@@ -143,51 +177,51 @@ bool IsRecent(std::map<std::wstring, TimePoint>& events,
     return true;
 }
 
-void RefreshStoredSnapshot(const std::wstring& rel) {
+void RefreshStoredSnapshot(WatchContext* ctx, const std::wstring& rel) {
     Snapshot after{};
-    if (Detail::ReadFileSnapshot(JoinPath(g_watchDir, rel), &after))
-        Detail::UpdateSnapshot(rel, after);
+    if (Detail::ReadFileSnapshot(JoinPath(ctx->directory, rel), &after))
+        Detail::UpdateSnapshot(ctx->directory, rel, after);
     else
-        Detail::RemoveSnapshot(rel);
+        Detail::RemoveSnapshot(ctx->directory, rel);
 }
 
-bool SuppressBurstModify(const std::wstring& rel, DWORD action) {
+bool SuppressBurstModify(WatchContext* ctx, const std::wstring& rel, DWORD action) {
     if (!IsModifyAction(action)) return false;
 
     TimePoint now = Clock::now();
-    EraseExpired(g_recentAdds, now);
-    EraseExpired(g_recentMods, now);
+    EraseExpired(ctx->recentAdds, now);
+    EraseExpired(ctx->recentMods, now);
 
-    if (IsRecent(g_recentAdds, rel, now)) {
+    if (IsRecent(ctx->recentAdds, rel, now)) {
         Sleep(kSnapshotSettleMs);
-        RefreshStoredSnapshot(rel);
-        g_recentAdds[rel] = Clock::now() + std::chrono::milliseconds(kRecentAddSuppressMs);
+        RefreshStoredSnapshot(ctx, rel);
+        ctx->recentAdds[rel] = Clock::now() + std::chrono::milliseconds(kRecentAddSuppressMs);
         return true;
     }
 
-    if (IsRecent(g_recentMods, rel, now)) {
+    if (IsRecent(ctx->recentMods, rel, now)) {
         Sleep(kSnapshotSettleMs);
-        RefreshStoredSnapshot(rel);
-        g_recentMods[rel] = Clock::now() + std::chrono::milliseconds(kRecentModSuppressMs);
+        RefreshStoredSnapshot(ctx, rel);
+        ctx->recentMods[rel] = Clock::now() + std::chrono::milliseconds(kRecentModSuppressMs);
         return true;
     }
 
     return false;
 }
 
-void RememberEmittedEvent(const std::wstring& rel, DWORD action) {
+void RememberEmittedEvent(WatchContext* ctx, const std::wstring& rel, DWORD action) {
     TimePoint now = Clock::now();
-    EraseExpired(g_recentAdds, now);
-    EraseExpired(g_recentMods, now);
+    EraseExpired(ctx->recentAdds, now);
+    EraseExpired(ctx->recentMods, now);
 
     if (action == FILE_ACTION_ADDED) {
-        g_recentAdds[rel] = now + std::chrono::milliseconds(kRecentAddSuppressMs);
-        g_recentMods.erase(rel);
+        ctx->recentAdds[rel] = now + std::chrono::milliseconds(kRecentAddSuppressMs);
+        ctx->recentMods.erase(rel);
     } else if (IsModifyAction(action)) {
-        g_recentMods[rel] = now + std::chrono::milliseconds(kRecentModSuppressMs);
+        ctx->recentMods[rel] = now + std::chrono::milliseconds(kRecentModSuppressMs);
     } else {
-        g_recentAdds.erase(rel);
-        g_recentMods.erase(rel);
+        ctx->recentAdds.erase(rel);
+        ctx->recentMods.erase(rel);
     }
 }
 
@@ -201,39 +235,39 @@ DWORD MergeAction(DWORD current, DWORD next) {
     return IsModifyAction(current) || IsModifyAction(next) ? FILE_ACTION_MODIFIED : next;
 }
 
-void ProcessFileEvent(const std::wstring& rel, DWORD action);
+void ProcessFileEvent(WatchContext* ctx, const std::wstring& rel, DWORD action);
 
-void ProcessRenamePair(const std::wstring& oldRel, const std::wstring& newRel) {
+void ProcessRenamePair(WatchContext* ctx, const std::wstring& oldRel, const std::wstring& newRel) {
     bool ignoreOld = ShouldIgnorePath(oldRel);
     bool ignoreNew = ShouldIgnorePath(newRel);
     if (ignoreOld && ignoreNew) return;
 
     if (ignoreOld) {
         Snapshot existing{};
-        DWORD finalAction = Detail::GetSnapshot(newRel, &existing)
+        DWORD finalAction = Detail::GetSnapshot(ctx->directory, newRel, &existing)
             ? FILE_ACTION_MODIFIED
             : FILE_ACTION_ADDED;
-        ProcessFileEvent(newRel, finalAction);
+        ProcessFileEvent(ctx, newRel, finalAction);
         return;
     }
 
     if (ignoreNew) {
-        ProcessFileEvent(oldRel, FILE_ACTION_REMOVED);
+        ProcessFileEvent(ctx, oldRel, FILE_ACTION_REMOVED);
         return;
     }
 
     Snapshot oldSnapshot{};
-    bool hadOld = Detail::GetSnapshot(oldRel, &oldSnapshot);
-    Detail::RemoveSnapshot(oldRel);
-    if (hadOld) Detail::UpdateSnapshot(newRel, oldSnapshot);
+    bool hadOld = Detail::GetSnapshot(ctx->directory, oldRel, &oldSnapshot);
+    Detail::RemoveSnapshot(ctx->directory, oldRel);
+    if (hadOld) Detail::UpdateSnapshot(ctx->directory, newRel, oldSnapshot);
     // A renamed folder carries its whole subtree: re-key the children's snapshots
     // so later edits inside the folder still match their stored state.
     if (hadOld && oldSnapshot.isDirectory)
-        Detail::RenameSnapshotSubtree(oldRel, newRel);
-    ProcessFileEvent(newRel, FILE_ACTION_RENAMED_NEW_NAME);
+        Detail::RenameSnapshotSubtree(ctx->directory, oldRel, newRel);
+    ProcessFileEvent(ctx, newRel, FILE_ACTION_RENAMED_NEW_NAME);
 }
 
-void ProcessNotifyBuffer(BYTE* buf) {
+void ProcessNotifyBuffer(WatchContext* ctx, BYTE* buf) {
     std::map<std::wstring, DWORD> merged;
     std::wstring pendingRenameOld;
 
@@ -246,7 +280,7 @@ void ProcessNotifyBuffer(BYTE* buf) {
             pendingRenameOld = rel;
         } else if (info->Action == FILE_ACTION_RENAMED_NEW_NAME &&
                    !pendingRenameOld.empty()) {
-            ProcessRenamePair(pendingRenameOld, rel);
+            ProcessRenamePair(ctx, pendingRenameOld, rel);
             pendingRenameOld.clear();
         } else if (!ShouldIgnorePath(rel)) {
             merged[rel] = MergeAction(merged[rel], info->Action);
@@ -261,19 +295,19 @@ void ProcessNotifyBuffer(BYTE* buf) {
                                                FILE_ACTION_RENAMED_OLD_NAME);
 
     for (const auto& item : merged)
-        ProcessFileEvent(item.first, item.second);
+        ProcessFileEvent(ctx, item.first, item.second);
 }
 
-void ProcessFileEvent(const std::wstring& rel, DWORD action) {
+void ProcessFileEvent(WatchContext* ctx, const std::wstring& rel, DWORD action) {
     if (ShouldIgnorePath(rel)) return;
-    if (SuppressBurstModify(rel, action)) return;
+    if (SuppressBurstModify(ctx, rel, action)) return;
 
-    std::wstring fullPath = JoinPath(g_watchDir, rel);
+    std::wstring fullPath = JoinPath(ctx->directory, rel);
     if (action == FILE_ACTION_ADDED || IsModifyAction(action))
         Sleep(kSnapshotSettleMs);
 
     Snapshot before{};
-    bool hadBefore = Detail::GetSnapshot(rel, &before);
+    bool hadBefore = Detail::GetSnapshot(ctx->directory, rel, &before);
 
     Snapshot after{};
     bool hasAfter = Detail::ReadFileSnapshot(fullPath, &after);
@@ -284,7 +318,7 @@ void ProcessFileEvent(const std::wstring& rel, DWORD action) {
     // changes are already recorded as their own events, so a MODIFY on the folder
     // itself is noise - just keep its snapshot fresh and emit no block.
     if (isDir && IsModifyAction(action)) {
-        if (hasAfter) Detail::UpdateSnapshot(rel, after);
+        if (hasAfter) Detail::UpdateSnapshot(ctx->directory, rel, after);
         return;
     }
 
@@ -298,12 +332,12 @@ void ProcessFileEvent(const std::wstring& rel, DWORD action) {
 
     if (hasAfter && hadBefore && SnapshotContentEqual(before, after) &&
         !IsRenameAction(action)) {
-        Detail::UpdateSnapshot(rel, after);
+        Detail::UpdateSnapshot(ctx->directory, rel, after);
         return;
     }
 
-    if (hasAfter) Detail::UpdateSnapshot(rel, after);
-    else          Detail::RemoveSnapshot(rel);
+    if (hasAfter) Detail::UpdateSnapshot(ctx->directory, rel, after);
+    else          Detail::RemoveSnapshot(ctx->directory, rel);
 
     // Folders have no line content; their blocks always carry +0 -0.
     int plus = 0, minus = 0;
@@ -313,26 +347,31 @@ void ProcessFileEvent(const std::wstring& rel, DWORD action) {
         else if (hadBefore)             { minus = before.lines; }
     }
 
-    unsigned long long id   = Detail::AllocEventId();
+    unsigned long long id   = Detail::AllocEventId(&ctx->storage);
     std::wstring       ts   = CurrentTimestampText();
     std::wstring       type = ActionText(action);
 
-    // Cross-layer call: notify the View to add a block.
-    // Architectural note: ideally this would go through a registered callback,
-    // but the direct call is acceptable at the current project scale.
-    GitrisView::AddFileEventBlock(action, type, id, ts, rel, plus, minus, isDir);
-    Detail::AppendEvent(id, ts, type, rel, plus, minus, isDir);
-    RememberEmittedEvent(rel, action);
-    if (g_notifyWindow) PostMessageW(g_notifyWindow, kGitrisEventMessage, 0, 0);
+    Detail::AppendEvent(ctx->storage, id, ts, type, rel, plus, minus, isDir);
+    RememberEmittedEvent(ctx, rel, action);
+
+    if (IsActiveWatchDirectory(ctx->directory)) {
+        // Cross-layer call: notify the View to add a block for the visible folder only.
+        // Architectural note: ideally this would go through a registered callback,
+        // but the direct call is acceptable at the current project scale.
+        GitrisView::AddFileEventBlock(action, type, id, ts, rel, plus, minus, isDir);
+        if (HWND notify = NotifyWindow())
+            PostMessageW(notify, kGitrisEventMessage, 0, 0);
+    }
 }
 
-DWORD WINAPI WatchThreadProc(void*) {
+DWORD WINAPI WatchThreadProc(void* param) {
+    auto* ctx = static_cast<WatchContext*>(param);
     // 64 KB buffer - large enough to absorb burst events without overflow.
-    static BYTE buf[65536];
+    BYTE buf[65536];
     DWORD returned = 0;
-    while (InterlockedCompareExchange(&g_running, TRUE, TRUE) == TRUE) {
+    while (InterlockedCompareExchange(&ctx->running, TRUE, TRUE) == TRUE) {
         BOOL ok = ReadDirectoryChangesW(
-            g_watchHandle, buf, sizeof(buf), TRUE,
+            ctx->watchHandle, buf, sizeof(buf), TRUE,
             FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
             FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
             &returned, nullptr, nullptr);
@@ -343,7 +382,7 @@ DWORD WINAPI WatchThreadProc(void*) {
             // ERROR_INVALID_FUNCTION:  filesystem does not support notifications - permanent.
             if (err == ERROR_OPERATION_ABORTED || err == ERROR_INVALID_FUNCTION) break;
             // Transient errors (e.g. sharing violation): back off briefly and retry.
-            if (InterlockedCompareExchange(&g_running, TRUE, TRUE) == FALSE) break;
+            if (InterlockedCompareExchange(&ctx->running, TRUE, TRUE) == FALSE) break;
             Sleep(100);
             continue;
         }
@@ -354,60 +393,132 @@ DWORD WINAPI WatchThreadProc(void*) {
             continue;
         }
 
-        ProcessNotifyBuffer(buf);
+        ProcessNotifyBuffer(ctx, buf);
     }
     return 0;
 }
 
 } // namespace
 
-void SetNotifyWindow(HWND hwnd)                       { g_notifyWindow = hwnd; }
-void SetWatchDirectory(const std::wstring& directory) { g_watchDir = directory; }
-const std::wstring& WatchDirectory()                  { return g_watchDir; }
+bool StartWatcherForDirectory(const std::wstring& directory) {
+    if (directory.empty()) return false;
 
-bool StartWatcher() {
-    g_watchHandle = CreateFileW(g_watchDir.c_str(), FILE_LIST_DIRECTORY,
+    AcquireSRWLockShared(&g_stateLock);
+    bool alreadyRunning = FindWatcherLocked(directory) != nullptr;
+    ReleaseSRWLockShared(&g_stateLock);
+    if (alreadyRunning) return true;
+
+    auto* ctx = new WatchContext;
+    ctx->directory = directory;
+    ctx->watchHandle = CreateFileW(directory.c_str(), FILE_LIST_DIRECTORY,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (g_watchHandle == INVALID_HANDLE_VALUE) {
-        std::wstring msg = L"폴더를 열 수 없습니다:\n" + g_watchDir +
+    if (ctx->watchHandle == INVALID_HANDLE_VALUE) {
+        std::wstring msg = L"폴더를 열 수 없습니다:\n" + directory +
                            L"\n\n폴더가 삭제되었거나 접근할 수 없습니다.";
         MessageBoxW(nullptr, msg.c_str(), L"Gitris", MB_ICONERROR);
+        delete ctx;
         return false;
     }
-    if (!Detail::SetupStorage(g_watchDir)) {
+    if (!Detail::SetupStorage(directory, &ctx->storage)) {
         MessageBoxW(nullptr, L".gitris 저장 폴더를 만들 수 없습니다.", L"Gitris", MB_ICONERROR);
-        CloseHandle(g_watchHandle); g_watchHandle = INVALID_HANDLE_VALUE;
+        CloseHandle(ctx->watchHandle);
+        delete ctx;
         return false;
     }
-    g_recentAdds.clear();
-    g_recentMods.clear();
-    Detail::LoadAllSnapshots(g_watchDir);
-    InterlockedExchange(&g_running, TRUE);
+    ctx->recentAdds.clear();
+    ctx->recentMods.clear();
+    Detail::LoadAllSnapshots(directory);
+    InterlockedExchange(&ctx->running, TRUE);
     DWORD tid = 0;
-    g_watchThread = CreateThread(nullptr, 0, WatchThreadProc, nullptr, 0, &tid);
-    if (!g_watchThread) {
+    ctx->thread = CreateThread(nullptr, 0, WatchThreadProc, ctx, 0, &tid);
+    if (!ctx->thread) {
         MessageBoxW(nullptr, L"감시 스레드를 시작할 수 없습니다.", L"Gitris", MB_ICONERROR);
-        CloseHandle(g_watchHandle); g_watchHandle = INVALID_HANDLE_VALUE;
+        InterlockedExchange(&ctx->running, FALSE);
+        CloseHandle(ctx->watchHandle);
+        Detail::ClearSnapshots(directory);
+        delete ctx;
         return false;
     }
+
+    AcquireSRWLockExclusive(&g_stateLock);
+    if (FindWatcherLocked(directory)) {
+        ReleaseSRWLockExclusive(&g_stateLock);
+        InterlockedExchange(&ctx->running, FALSE);
+        CancelSynchronousIo(ctx->thread);
+        CloseHandle(ctx->watchHandle);
+        WaitForSingleObject(ctx->thread, INFINITE);
+        CloseHandle(ctx->thread);
+        delete ctx;
+        return true;
+    }
+    g_watchers.push_back(ctx);
+    ReleaseSRWLockExclusive(&g_stateLock);
     return true;
 }
 
-void StopWatcher() {
-    InterlockedExchange(&g_running, FALSE);
-    if (g_watchThread) CancelSynchronousIo(g_watchThread);
-    if (g_watchHandle != INVALID_HANDLE_VALUE) {
-        CloseHandle(g_watchHandle);
-        g_watchHandle = INVALID_HANDLE_VALUE;
+void SetNotifyWindow(HWND hwnd) {
+    AcquireSRWLockExclusive(&g_stateLock);
+    g_notifyWindow = hwnd;
+    ReleaseSRWLockExclusive(&g_stateLock);
+}
+
+void SetWatchDirectory(const std::wstring& directory) {
+    AcquireSRWLockExclusive(&g_stateLock);
+    g_watchDir = directory;
+    ReleaseSRWLockExclusive(&g_stateLock);
+}
+
+std::wstring WatchDirectory() {
+    return ActiveWatchDirectory();
+}
+
+bool StartWatcher() {
+    bool anyStarted = false;
+    bool activeStarted = false;
+    std::wstring active = WatchDirectory();
+
+    for (const std::wstring& directory : ProjectList()) {
+        if (StartWatcherForDirectory(directory)) {
+            anyStarted = true;
+            if (!active.empty() && SamePath(directory, active))
+                activeStarted = true;
+        }
     }
+
+    return active.empty() ? anyStarted : activeStarted;
+}
+
+void StopWatcher() {
+    AcquireSRWLockShared(&g_stateLock);
+    for (WatchContext* ctx : g_watchers) {
+        if (!ctx) continue;
+        InterlockedExchange(&ctx->running, FALSE);
+        if (ctx->thread) CancelSynchronousIo(ctx->thread);
+        if (ctx->watchHandle != INVALID_HANDLE_VALUE) {
+            CloseHandle(ctx->watchHandle);
+            ctx->watchHandle = INVALID_HANDLE_VALUE;
+        }
+    }
+    ReleaseSRWLockShared(&g_stateLock);
 }
 
 void JoinWatcher() {
-    if (g_watchThread) {
-        WaitForSingleObject(g_watchThread, 500);
-        CloseHandle(g_watchThread);
-        g_watchThread = nullptr;
+    std::vector<WatchContext*> watchers;
+    AcquireSRWLockExclusive(&g_stateLock);
+    watchers.swap(g_watchers);
+    ReleaseSRWLockExclusive(&g_stateLock);
+
+    for (WatchContext* ctx : watchers) {
+        if (!ctx) continue;
+        if (ctx->thread) {
+            WaitForSingleObject(ctx->thread, INFINITE);
+            CloseHandle(ctx->thread);
+        }
+        if (ctx->watchHandle != INVALID_HANDLE_VALUE)
+            CloseHandle(ctx->watchHandle);
+        Detail::ClearSnapshots(ctx->directory);
+        delete ctx;
     }
 }
 

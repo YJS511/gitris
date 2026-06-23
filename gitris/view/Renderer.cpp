@@ -19,7 +19,6 @@ HFONT        g_headerFont    = nullptr;
 HFONT        g_gearFont      = nullptr;
 HFONT        g_themeFont     = nullptr;
 HeaderButton g_hoveredButton = HeaderButton::None;
-bool         g_alwaysOnTop   = false;
 Detail::ThemeKind g_theme    = Detail::ThemeKind::Blocks;
 
 const wchar_t* TileFileName(TileKind kind) {
@@ -340,14 +339,6 @@ void SetHoverPoint(HWND hwnd, int x, int y) {
         RECT hdrRect = {0, 0, BoardWidth(), kHeaderHeight};
         InvalidateRect(hwnd, &hdrRect, FALSE);
     }
-}
-
-bool IsAlwaysOnTop() { return g_alwaysOnTop; }
-
-void SetAlwaysOnTopFlag(HWND hwnd, bool enabled) {
-    g_alwaysOnTop = enabled;
-    SetWindowPos(hwnd, enabled ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 void OpenStorageFolder(HWND hwnd) {

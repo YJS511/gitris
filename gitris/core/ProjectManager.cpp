@@ -98,14 +98,12 @@ void RemoveProject(int index) {
 
 bool SwitchProject(int index) {
     if (index < 0 || index >= static_cast<int>(g_projectPaths.size())) return false;
-    StopWatcher();
-    JoinWatcher();
     GitrisView::ClearBlocks();
     g_activeProjectIndex = index;
     SetWatchDirectory(g_projectPaths[index]);
-    if (!StartWatcher()) return false;
+    bool watching = StartWatcher();
     RestoreCurrentProjectHistoryToBoard();
-    return true;
+    return watching;
 }
 
 std::wstring PickWatchFolder(HWND owner) {
@@ -126,7 +124,7 @@ std::wstring PickWatchFolder(HWND owner) {
 void RestoreCurrentProjectHistoryToBoard() {
     std::vector<Detail::StoredEvent> events;
     GitrisView::ClearBlocks();
-    if (!Detail::LoadStoredEvents(&events)) return;
+    if (!Detail::LoadStoredEvents(WatchDirectory(), &events)) return;
 
     for (const Detail::StoredEvent& event : events) {
         if (ShouldIgnorePath(event.path)) continue;

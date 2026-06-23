@@ -10,11 +10,14 @@
 namespace GitrisCore {
 namespace {
 
-// In-memory per-file snapshot map. Protected by the caller (Watcher runs
-// ReadFileSnapshot / UpdateSnapshot only from the single watcher thread).
-std::map<std::wstring, Snapshot> g_snapshots;
+// In-memory per-file snapshot maps, separated by watched root so simultaneous
+// watchers do not collide on the same relative path.
+std::map<std::wstring, std::map<std::wstring, Snapshot>> g_snapshotsByRoot;
+SRWLOCK g_snapshotLock = SRWLOCK_INIT;
 
-void ScanDir(const std::wstring& watchDir, const std::wstring& relDir) {
+void ScanDir(const std::wstring& watchDir,
+             const std::wstring& relDir,
+             std::map<std::wstring, Snapshot>* snapshots) {
     std::wstring absDir  = relDir.empty() ? watchDir : JoinPath(watchDir, relDir);
     std::wstring pattern = JoinPath(absDir, L"*");
     WIN32_FIND_DATAW fd{};
@@ -29,13 +32,13 @@ void ScanDir(const std::wstring& watchDir, const std::wstring& relDir) {
             Snapshot dirSnap{};
             dirSnap.isDirectory = true;
             dirSnap.modified    = fd.ftLastWriteTime;
-            g_snapshots[rel]    = dirSnap;
-            ScanDir(watchDir, rel);
+            (*snapshots)[rel]   = dirSnap;
+            ScanDir(watchDir, rel, snapshots);
             continue;
         }
         Snapshot snap{};
         if (Detail::ReadFileSnapshot(JoinPath(watchDir, rel), &snap))
-            g_snapshots[rel] = snap;
+            (*snapshots)[rel] = snap;
     } while (FindNextFileW(h, &fd));
     FindClose(h);
 }
@@ -95,38 +98,73 @@ bool ReadFileSnapshot(const std::wstring& fullPath, Snapshot* out) {
 }
 
 void LoadAllSnapshots(const std::wstring& watchDir) {
-    g_snapshots.clear();
-    ScanDir(watchDir, L"");
+    std::map<std::wstring, Snapshot> snapshots;
+    ScanDir(watchDir, L"", &snapshots);
+
+    AcquireSRWLockExclusive(&g_snapshotLock);
+    g_snapshotsByRoot[watchDir] = std::move(snapshots);
+    ReleaseSRWLockExclusive(&g_snapshotLock);
 }
 
-bool GetSnapshot(const std::wstring& rel, Snapshot* out) {
-    auto it = g_snapshots.find(rel);
-    if (it == g_snapshots.end()) return false;
+bool GetSnapshot(const std::wstring& watchDir, const std::wstring& rel, Snapshot* out) {
+    AcquireSRWLockShared(&g_snapshotLock);
+    auto root = g_snapshotsByRoot.find(watchDir);
+    if (root == g_snapshotsByRoot.end()) {
+        ReleaseSRWLockShared(&g_snapshotLock);
+        return false;
+    }
+    auto it = root->second.find(rel);
+    if (it == root->second.end()) {
+        ReleaseSRWLockShared(&g_snapshotLock);
+        return false;
+    }
     *out = it->second;
+    ReleaseSRWLockShared(&g_snapshotLock);
     return true;
 }
 
-void UpdateSnapshot(const std::wstring& rel, const Snapshot& snap) {
-    g_snapshots[rel] = snap;
+void UpdateSnapshot(const std::wstring& watchDir, const std::wstring& rel, const Snapshot& snap) {
+    AcquireSRWLockExclusive(&g_snapshotLock);
+    g_snapshotsByRoot[watchDir][rel] = snap;
+    ReleaseSRWLockExclusive(&g_snapshotLock);
 }
 
-void RemoveSnapshot(const std::wstring& rel) {
-    g_snapshots.erase(rel);
+void RemoveSnapshot(const std::wstring& watchDir, const std::wstring& rel) {
+    AcquireSRWLockExclusive(&g_snapshotLock);
+    auto root = g_snapshotsByRoot.find(watchDir);
+    if (root != g_snapshotsByRoot.end()) root->second.erase(rel);
+    ReleaseSRWLockExclusive(&g_snapshotLock);
 }
 
-void RenameSnapshotSubtree(const std::wstring& oldDir, const std::wstring& newDir) {
+void RenameSnapshotSubtree(const std::wstring& watchDir,
+                           const std::wstring& oldDir,
+                           const std::wstring& newDir) {
     std::wstring oldPrefix = oldDir + L"\\";
     std::vector<std::pair<std::wstring, Snapshot>> moved;
-    for (auto it = g_snapshots.begin(); it != g_snapshots.end(); ) {
+    AcquireSRWLockExclusive(&g_snapshotLock);
+    auto root = g_snapshotsByRoot.find(watchDir);
+    if (root == g_snapshotsByRoot.end()) {
+        ReleaseSRWLockExclusive(&g_snapshotLock);
+        return;
+    }
+    auto& snapshots = root->second;
+    for (auto it = snapshots.begin(); it != snapshots.end(); ) {
         if (it->first.rfind(oldPrefix, 0) == 0) {
             std::wstring suffix = it->first.substr(oldPrefix.size());
             moved.emplace_back(newDir + L"\\" + suffix, it->second);
-            it = g_snapshots.erase(it);
+            it = snapshots.erase(it);
         } else {
             ++it;
         }
     }
-    for (auto& m : moved) g_snapshots[m.first] = std::move(m.second);
+    for (auto& m : moved) snapshots[m.first] = std::move(m.second);
+    ReleaseSRWLockExclusive(&g_snapshotLock);
+}
+
+void ClearSnapshots(const std::wstring& watchDir) {
+    AcquireSRWLockExclusive(&g_snapshotLock);
+    g_snapshotsByRoot.erase(watchDir);
+    ReleaseSRWLockExclusive(&g_snapshotLock);
 }
 
 } // namespace Detail

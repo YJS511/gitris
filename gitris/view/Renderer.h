@@ -19,8 +19,6 @@ void DrawHeader(HDC dc, int boardWidth);
 HeaderButton HitTestHeader(int x, int y);
 void         SetHoverPoint(HWND hwnd, int x, int y);
 
-bool IsAlwaysOnTop();
-void SetAlwaysOnTopFlag(HWND hwnd, bool enabled);
 void OpenStorageFolder(HWND hwnd);
 
 ThemeKind CurrentTheme();

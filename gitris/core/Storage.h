@@ -5,8 +5,7 @@
 #include <vector>
 #include "Snapshot.h"
 
-// Storage: manages the .gitris folder, event log files, and snapshot blobs.
-// Owns g_gitrisDir, g_logPath, g_jsonlPath, g_nextEventId, and the storage lock.
+// Storage: manages per-project .gitris folders, event log files, and event IDs.
 
 namespace GitrisCore::Detail {
 
@@ -20,21 +19,29 @@ struct StoredEvent {
     bool isDirectory = false;
 };
 
+struct StorageState {
+    std::wstring gitrisDir;
+    std::wstring logPath;
+    std::wstring jsonlPath;
+    unsigned long long nextEventId = 1;
+};
+
 void InitStorage();
 void ShutdownStorage();
 
 // Create the .gitris/ and .gitris/snapshots/ directories, then resume the
 // event ID counter by counting existing lines in events.jsonl.
-bool SetupStorage(const std::wstring& watchDir);
+bool SetupStorage(const std::wstring& watchDir, StorageState* state);
 
 // Atomically increment and return the next event ID (thread-safe).
-unsigned long long AllocEventId();
+unsigned long long AllocEventId(StorageState* state);
 
 // Return the current next event ID without incrementing (thread-safe).
-unsigned long long PeekNextEventId();
+unsigned long long PeekNextEventId(const std::wstring& watchDir);
 
 // Append one event record to events.log and events.jsonl.
-void AppendEvent(unsigned long long  id,
+void AppendEvent(const StorageState& state,
+                 unsigned long long  id,
                  const std::wstring& ts,
                  const std::wstring& type,
                  const std::wstring& rel,
@@ -42,11 +49,11 @@ void AppendEvent(unsigned long long  id,
                  int                 minus,
                  bool                isDirectory);
 
-bool LoadStoredEvents(std::vector<StoredEvent>* out);
-std::wstring ReadLogText();
+bool LoadStoredEvents(const std::wstring& watchDir, std::vector<StoredEvent>* out);
+std::wstring ReadLogText(const std::wstring& watchDir);
 
-const std::wstring& StorageDir();
-const std::wstring& LogPath();
-const std::wstring& JsonlPath();
+std::wstring StorageDir(const std::wstring& watchDir);
+std::wstring LogPath(const std::wstring& watchDir);
+std::wstring JsonlPath(const std::wstring& watchDir);
 
 } // namespace GitrisCore::Detail

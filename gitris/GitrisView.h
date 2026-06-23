@@ -19,6 +19,7 @@ int BoardHeight();
 int HeaderHeight();
 
 void ApplyWindowRegion(HWND hwnd);
+void RemoveWindowSelectionBorder(HWND hwnd);
 void ResetBoardSize(HWND hwnd);
 
 // Recompute the board's columns/rows from a pixel client size (user resized the

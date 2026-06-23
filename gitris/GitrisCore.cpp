@@ -21,11 +21,11 @@ void Shutdown() {
 }
 
 // Storage accessors - delegate to core/Storage.cpp.
-const std::wstring& StorageDirectory() { return Detail::StorageDir();       }
-const std::wstring& LogPath()          { return Detail::LogPath();          }
-const std::wstring& JsonlPath()        { return Detail::JsonlPath();        }
-unsigned long long  NextEventId()      { return Detail::PeekNextEventId();  }
-std::wstring        ReadAllLogText()   { return Detail::ReadLogText();      }
+std::wstring        StorageDirectory() { return Detail::StorageDir(WatchDirectory());      }
+std::wstring        LogPath()          { return Detail::LogPath(WatchDirectory());         }
+std::wstring        JsonlPath()        { return Detail::JsonlPath(WatchDirectory());       }
+unsigned long long  NextEventId()      { return Detail::PeekNextEventId(WatchDirectory()); }
+std::wstring        ReadAllLogText()   { return Detail::ReadLogText(WatchDirectory());     }
 
 // All other public functions declared in GitrisCore.h are implemented in
 // their respective core/*.cpp files under namespace GitrisCore directly:

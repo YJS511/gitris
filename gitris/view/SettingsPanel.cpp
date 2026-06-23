@@ -51,8 +51,6 @@ constexpr int IDC_INFO_BLOCKS_V = 2058;
 constexpr int IDC_INFO_NEXTID_L = 2059;
 constexpr int IDC_INFO_NEXTID_V = 2060;
 constexpr int IDC_INFO_SEP2     = 2061;
-constexpr int IDC_INFO_TOPMOST  = 2062;
-constexpr int IDC_INFO_SEP3     = 2070;
 constexpr int IDC_INFO_TEAM_L   = 2071;
 constexpr int IDC_INFO_TEAM_V   = 2072;
 constexpr int IDC_INFO_DEPT_L   = 2073;
@@ -104,9 +102,6 @@ void RefreshInfoTab(HWND hwnd) {
 
     std::wstring nextId = L"#" + GitrisCore::FormatEventId(GitrisCore::NextEventId());
     SetDlgItemTextW(hwnd, IDC_INFO_NEXTID_V, nextId.c_str());
-
-    CheckDlgButton(hwnd, IDC_INFO_TOPMOST,
-                   Detail::IsAlwaysOnTop() ? BST_CHECKED : BST_UNCHECKED);
 
     SetDlgItemTextW(hwnd, IDC_INFO_TEAM_V, L"용지순 · 김용빈 · 김원정");
     SetDlgItemTextW(hwnd, IDC_INFO_DEPT_V, L"유한대학교 컴퓨터공학과 전공심화");
@@ -176,8 +171,7 @@ void LayoutSettings(HWND hwnd) {
     MoveControl(hwnd, IDC_BTN_REFRESH, rightX + rightW - 84, 10, 84,          28);
     MoveControl(hwnd, IDC_LOG_EDIT,    rightX,               44, rightW, rightH - 44);
 
-    // Info tab — all rows left-aligned with a small left margin; labels and the
-    // checkbox share the same left edge so nothing sticks out.
+    // Info tab — all rows left-aligned with a small left margin.
     constexpr int kRowH    = 24;   // row height (text vertically centered)
     constexpr int kStep    = 28;   // row pitch
     constexpr int kSepStep = 18;   // pitch for separator rows
@@ -206,8 +200,6 @@ void LayoutSettings(HWND hwnd) {
     row(IDC_INFO_BLOCKS_L, IDC_INFO_BLOCKS_V);
     row(IDC_INFO_NEXTID_L, IDC_INFO_NEXTID_V);
     sep(IDC_INFO_SEP2);
-    MoveControl(hwnd, IDC_INFO_TOPMOST, infoX, iy, infoW, kRowH); iy += kStep;
-    sep(IDC_INFO_SEP3);
     row(IDC_INFO_TEAM_L,   IDC_INFO_TEAM_V);
     row(IDC_INFO_DEPT_L,   IDC_INFO_DEPT_V);
 }
@@ -254,8 +246,6 @@ void SelectTab(HWND hwnd, SettingsTab tab) {
     ShowControl(hwnd, IDC_INFO_NEXTID_L, info);
     ShowControl(hwnd, IDC_INFO_NEXTID_V, info);
     ShowControl(hwnd, IDC_INFO_SEP2,     info);
-    ShowControl(hwnd, IDC_INFO_TOPMOST,  info);
-    ShowControl(hwnd, IDC_INFO_SEP3,     info);
     ShowControl(hwnd, IDC_INFO_TEAM_L,   info);
     ShowControl(hwnd, IDC_INFO_TEAM_V,   info);
     ShowControl(hwnd, IDC_INFO_DEPT_L,   info);
@@ -401,14 +391,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
             0, 0, 0, 0, hwnd,
             reinterpret_cast<HMENU>((INT_PTR)IDC_INFO_SEP2), hInst, nullptr);
-        CreateWindowExW(0, L"BUTTON", L"항상 위에 표시",
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-            0, 0, 0, 0, hwnd,
-            reinterpret_cast<HMENU>((INT_PTR)IDC_INFO_TOPMOST), hInst, nullptr);
-        CreateWindowExW(0, L"STATIC", L"",
-            WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
-            0, 0, 0, 0, hwnd,
-            reinterpret_cast<HMENU>((INT_PTR)IDC_INFO_SEP3), hInst, nullptr);
         mkInfoLabel(IDC_INFO_TEAM_L, L"개발팀");
         mkInfoValue(IDC_INFO_TEAM_V);
         mkInfoLabel(IDC_INFO_DEPT_L, L"소속");
@@ -525,8 +507,21 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         case IDC_BTN_REMOVE: {
             int sel = list ? static_cast<int>(SendMessageW(list, LB_GETCURSEL, 0, 0)) : LB_ERR;
             if (sel != LB_ERR) {
+                GitrisCore::StopWatcher();
+                GitrisCore::JoinWatcher();
                 GitrisCore::RemoveProject(sel);
+                if (!GitrisCore::ProjectList().empty()) {
+                    int active = GitrisCore::ActiveProjectIndex();
+                    GitrisCore::SetWatchDirectory(GitrisCore::ProjectList()[active]);
+                    GitrisCore::StartWatcher();
+                    GitrisCore::RestoreCurrentProjectHistoryToBoard();
+                } else {
+                    GitrisCore::SetWatchDirectory(L"");
+                    Detail::BoardClear();
+                }
                 if (list) RefreshProjectListbox(list);
+                if (mainWnd) InvalidateRect(mainWnd, nullptr, TRUE);
+                if (g_currentTab == SettingsTab::Logs) RefreshLogText(hwnd);
             }
             break;
         }
@@ -550,11 +545,6 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             RefreshLogText(hwnd);
             break;
 
-        case IDC_INFO_TOPMOST: {
-            bool on = (IsDlgButtonChecked(hwnd, IDC_INFO_TOPMOST) == BST_CHECKED);
-            Detail::SetAlwaysOnTopFlag(mainWnd, on);
-            break;
-        }
         }
 
         return 0;

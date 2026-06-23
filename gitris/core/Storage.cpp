@@ -10,10 +10,16 @@ namespace {
 
 CRITICAL_SECTION   g_storageLock;
 bool               g_initialized    = false;
-std::wstring       g_gitrisDir;
-std::wstring       g_logPath;
-std::wstring       g_jsonlPath;
-unsigned long long g_nextEventId    = 1;
+
+Detail::StorageState MakeStorageState(const std::wstring& watchDir) {
+    Detail::StorageState state;
+    if (!watchDir.empty()) {
+        state.gitrisDir = JoinPath(watchDir, L".gitris");
+        state.logPath   = JoinPath(state.gitrisDir, L"events.log");
+        state.jsonlPath = JoinPath(state.gitrisDir, L"events.jsonl");
+    }
+    return state;
+}
 
 bool AppendUtf8File(const std::wstring& path, const std::string& text) {
     HANDLE f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
@@ -195,33 +201,35 @@ void ShutdownStorage() {
     }
 }
 
-bool SetupStorage(const std::wstring& watchDir) {
-    g_gitrisDir = JoinPath(watchDir, L".gitris");
-    g_logPath   = JoinPath(g_gitrisDir, L"events.log");
-    g_jsonlPath = JoinPath(g_gitrisDir, L"events.jsonl");
-    if (!EnsureDirectory(g_gitrisDir)) return false;
+bool SetupStorage(const std::wstring& watchDir, StorageState* state) {
+    if (!state) return false;
+    *state = MakeStorageState(watchDir);
+    if (state->gitrisDir.empty() || !EnsureDirectory(state->gitrisDir)) return false;
 
     EnterCriticalSection(&g_storageLock);
-    g_nextEventId = CountLinesInFile(g_jsonlPath) + 1;
+    state->nextEventId = CountLinesInFile(state->jsonlPath) + 1;
     LeaveCriticalSection(&g_storageLock);
     return true;
 }
 
-unsigned long long AllocEventId() {
+unsigned long long AllocEventId(StorageState* state) {
+    if (!state) return 0;
     EnterCriticalSection(&g_storageLock);
-    unsigned long long id = g_nextEventId++;
+    unsigned long long id = state->nextEventId++;
     LeaveCriticalSection(&g_storageLock);
     return id;
 }
 
-unsigned long long PeekNextEventId() {
+unsigned long long PeekNextEventId(const std::wstring& watchDir) {
+    StorageState state = MakeStorageState(watchDir);
     EnterCriticalSection(&g_storageLock);
-    unsigned long long v = g_nextEventId;
+    unsigned long long v = CountLinesInFile(state.jsonlPath) + 1;
     LeaveCriticalSection(&g_storageLock);
     return v;
 }
 
-void AppendEvent(unsigned long long  id,
+void AppendEvent(const StorageState& state,
+                 unsigned long long  id,
                  const std::wstring& ts,
                  const std::wstring& type,
                  const std::wstring& rel,
@@ -233,7 +241,7 @@ void AppendEvent(unsigned long long  id,
                            L"  " + type + L"  " + rel +
                            L"  +" + std::to_wstring(plus) +
                            L" -"  + std::to_wstring(minus);
-    AppendUtf8File(g_logPath, WideToUtf8(logLine + L"\r\n"));
+    AppendUtf8File(state.logPath, WideToUtf8(logLine + L"\r\n"));
 
     std::string json = "{";
     json += "\"id\":"      + std::to_string(id);
@@ -244,17 +252,14 @@ void AppendEvent(unsigned long long  id,
     json += ",\"minus\":"  + std::to_string(minus);
     json += ",\"dir\":"    + std::string(isDirectory ? "1" : "0");
     json += "}\r\n";
-    AppendUtf8File(g_jsonlPath, json);
+    AppendUtf8File(state.jsonlPath, json);
 }
 
-bool LoadStoredEvents(std::vector<StoredEvent>* out) {
+bool LoadStoredEvents(const std::wstring& watchDir, std::vector<StoredEvent>* out) {
     if (!out) return false;
     out->clear();
 
-    std::wstring path;
-    EnterCriticalSection(&g_storageLock);
-    path = g_jsonlPath;
-    LeaveCriticalSection(&g_storageLock);
+    std::wstring path = JsonlPath(watchDir);
 
     std::string text;
     if (!ReadUtf8File(path, &text)) return false;
@@ -274,11 +279,8 @@ bool LoadStoredEvents(std::vector<StoredEvent>* out) {
     return true;
 }
 
-std::wstring ReadLogText() {
-    std::wstring path;
-    EnterCriticalSection(&g_storageLock);
-    path = g_logPath;
-    LeaveCriticalSection(&g_storageLock);
+std::wstring ReadLogText(const std::wstring& watchDir) {
+    std::wstring path = LogPath(watchDir);
 
     std::string text;
     if (!ReadUtf8File(path, &text) || text.empty())
@@ -286,9 +288,9 @@ std::wstring ReadLogText() {
     return Utf8ToWide(text);
 }
 
-const std::wstring& StorageDir() { return g_gitrisDir;  }
-const std::wstring& LogPath()    { return g_logPath;     }
-const std::wstring& JsonlPath()  { return g_jsonlPath;   }
+std::wstring StorageDir(const std::wstring& watchDir) { return MakeStorageState(watchDir).gitrisDir;  }
+std::wstring LogPath(const std::wstring& watchDir)    { return MakeStorageState(watchDir).logPath;    }
+std::wstring JsonlPath(const std::wstring& watchDir)  { return MakeStorageState(watchDir).jsonlPath;  }
 
 } // namespace Detail
 } // namespace GitrisCore

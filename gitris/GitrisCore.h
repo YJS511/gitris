@@ -17,10 +17,10 @@ void Shutdown();
 void SetNotifyWindow(HWND hwnd);
 void SetWatchDirectory(const std::wstring& directory);
 
-const std::wstring& WatchDirectory();
-const std::wstring& StorageDirectory();
-const std::wstring& LogPath();
-const std::wstring& JsonlPath();
+std::wstring        WatchDirectory();
+std::wstring        StorageDirectory();
+std::wstring        LogPath();
+std::wstring        JsonlPath();
 unsigned long long  NextEventId();
 std::wstring        ReadAllLogText();
 void                RestoreCurrentProjectHistoryToBoard();
@@ -39,7 +39,7 @@ const std::vector<std::wstring>& ProjectList();
 int  ActiveProjectIndex();
 void AddProject(const std::wstring& path);
 void RemoveProject(int index);
-bool SwitchProject(int index);   // Stops the current watcher and starts a new one.
+bool SwitchProject(int index);   // Changes the visible project; watchers keep running.
 
 // Opens a folder-picker dialog. Returns an empty string if the user cancels.
 std::wstring PickWatchFolder(HWND owner);

@@ -171,7 +171,7 @@ ReadDirectoryChangesW
 | `Snapshot.h / Snapshot.cpp` | 파일·폴더 하나의 내용·크기·수정 시간을 캡처하는 메모리 스냅샷 구조체와 읽기 함수. 변경 전후 비교(추가/삭제 줄 수)에만 쓰이며 디스크에는 저장하지 않는다. 감시 시작 시 `FindFirstFileW`/`FindNextFileW`로 폴더를 순회해서 초기 상태를 만든다. |
 | `Storage.h / Storage.cpp` | `.gitris` 저장 폴더 생성·관리, `events.log` / `events.jsonl` 기록. 프로그램 재시작 시 저장된 이벤트를 읽어 보드를 복원하는 기능도 담당한다. |
 | `Watcher.cpp` | `ReadDirectoryChangesW`를 사용하는 백그라운드 스레드. 이벤트를 받아 중복·연속 이벤트를 압축하고, 메모리 스냅샷 비교 후 최종 이벤트를 View로 전달한다. 폴더 자체의 수정(자식 변경) 이벤트는 노이즈라 걸러낸다. |
-| `ProjectManager.cpp` | 여러 감시 폴더 목록을 `gitris_projects.txt`에 저장·불러오기. 폴더 전환 시 기존 Watcher를 중단하고 새 폴더로 재시작한다. |
+| `ProjectManager.cpp` | 여러 감시 폴더 목록을 `gitris_projects.txt`에 저장·불러오기. 등록된 폴더들은 동시에 감시하고, 폴더 전환 시 보드에 표시할 활성 폴더만 바꾼다. |
 
 ### View 영역 (`view/`)
 
@@ -179,7 +179,7 @@ ReadDirectoryChangesW
 | --- | --- |
 | `Board.h / Board.cpp` | 블럭 목록과 보드 크기(열·행)를 관리. 블럭 추가·삭제·리플로우(크기 변경 시 재배치), 마우스 위치에서 블럭 검색, 스레드 간 잠금 처리. |
 | `Renderer.h / Renderer.cpp` | GDI로 화면을 그린다. 헤더 바(타이틀·버튼), 체커보드 배경, BMP 타일 이미지를 순서대로 그리며, 테마 선택에 따라 사용할 이미지 폴더를 결정한다. |
-| `SettingsPanel.h / SettingsPanel.cpp` | 설정 창(폴더·테마·로그·정보 탭)을 구현. 프로젝트 추가·삭제·전환, 테마별 미리보기 이미지 행(오너 드로우, `WM_DRAWITEM`)으로 테마 변경, 이벤트 로그 열람, 항상 위 표시 및 팀 정보 표시 등 주요 설정을 처리한다. |
+| `SettingsPanel.h / SettingsPanel.cpp` | 설정 창(폴더·테마·로그·정보 탭)을 구현. 프로젝트 추가·삭제·전환, 테마별 미리보기 이미지 행(오너 드로우, `WM_DRAWITEM`)으로 테마 변경, 이벤트 로그 열람 및 팀 정보 표시 등 주요 설정을 처리한다. |
 | `BlockDetailPanel.h / BlockDetailPanel.cpp` | 블럭 클릭 시 나타나는 이벤트 상세 창. 이벤트 종류 색상 헤더와 시간·경로·종류·변경 줄을 표시한다. 창은 `AdjustWindowRectEx`로 내용 영역이 정확히 맞게 만들고, 닫기는 우상단 X 버튼으로 처리한다. |
 
 ---
@@ -240,15 +240,13 @@ ReadDirectoryChangesW
   ↓
 [GitrisCore::SwitchProject()]  ← GitrisCore.h
   ↓
-[core/Watcher.cpp] StopWatcher() → 기존 감시 중단
+[core/ProjectManager.cpp] 활성 프로젝트 변경
   ↓
 [view/Board.cpp] BoardClear() → 보드 초기화
   ↓
-[core/ProjectManager.cpp] 활성 프로젝트 변경
+[core/Watcher.cpp] StartWatcher() → 아직 실행 중이 아닌 watcher 시작
   ↓
-[core/Watcher.cpp] StartWatcher() → 새 폴더 감시 시작
-  ↓
-[core/Storage.cpp] LoadStoredEvents() → 저장된 이벤트 불러오기
+[core/Storage.cpp] LoadStoredEvents() → 활성 폴더의 저장된 이벤트 불러오기
   ↓
 [view/Board.cpp] 블럭 복원 → 화면 갱신
 ```

@@ -24,16 +24,19 @@ namespace Detail {
 // Directories are captured too (isDirectory = true, no content).
 bool ReadFileSnapshot(const std::wstring& fullPath, Snapshot* out);
 
-// Walk the entire watch directory tree and populate the in-memory snapshot map.
+// Walk the entire watch directory tree and populate the per-directory snapshot map.
 void LoadAllSnapshots(const std::wstring& watchDir);
 
-// Thread-safe accessors for the snapshot map.
-bool GetSnapshot(const std::wstring& rel, Snapshot* out);
-void UpdateSnapshot(const std::wstring& rel, const Snapshot& snap);
-void RemoveSnapshot(const std::wstring& rel);
+// Thread-safe accessors for one watched directory's snapshot map.
+bool GetSnapshot(const std::wstring& watchDir, const std::wstring& rel, Snapshot* out);
+void UpdateSnapshot(const std::wstring& watchDir, const std::wstring& rel, const Snapshot& snap);
+void RemoveSnapshot(const std::wstring& watchDir, const std::wstring& rel);
 
 // Re-key every snapshot under oldDir\ to newDir\ (used when a folder is renamed).
-void RenameSnapshotSubtree(const std::wstring& oldDir, const std::wstring& newDir);
+void RenameSnapshotSubtree(const std::wstring& watchDir,
+                           const std::wstring& oldDir,
+                           const std::wstring& newDir);
+void ClearSnapshots(const std::wstring& watchDir);
 
 } // namespace Detail
 } // namespace GitrisCore

@@ -46,6 +46,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         if (wParam) return 0;
         break;
 
+    case WM_NCACTIVATE:
+        // Keep Windows from drawing a large active-window frame over the custom board.
+        return TRUE;
+
+    case WM_NCPAINT:
+        return 0;
+
     case WM_NCHITTEST: {
         // Borderless resize: report the edge zones as resize handles. Everything
         // else is client (the header/empty board still drives window moving).

@@ -20,12 +20,29 @@ namespace GitrisView {
 // -- Right-click menu command IDs (local to this coordinator) -----------------
 constexpr UINT ID_MENU_PROGRAM_INFO    = 1001;
 constexpr UINT ID_MENU_OPEN_STORAGE   = 1002;
-constexpr UINT ID_MENU_TOGGLE_TOPMOST = 1003;
 constexpr UINT ID_MENU_RESET_BOARD    = 1004;
 constexpr UINT ID_MENU_THEME_BLOCKS   = 1005;
 constexpr UINT ID_MENU_THEME_MONSTERBALL = 1006;
 constexpr UINT ID_MENU_THEME_ANCIENT  = 1007;
 constexpr UINT ID_MENU_THEME_RPG      = 1008;
+
+namespace {
+
+constexpr DWORD kDwmwaBorderColor = 34;
+constexpr COLORREF kDwmColorNone = 0xFFFFFFFE;
+
+using DwmSetWindowAttributeFn = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+
+DwmSetWindowAttributeFn GetDwmSetWindowAttribute() {
+    static HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    static DwmSetWindowAttributeFn setAttr = dwm
+        ? reinterpret_cast<DwmSetWindowAttributeFn>(
+              GetProcAddress(dwm, "DwmSetWindowAttribute"))
+        : nullptr;
+    return setAttr;
+}
+
+} // namespace
 
 // -- Lifecycle -----------------------------------------------------------------
 
@@ -50,6 +67,15 @@ int HeaderHeight() { return kHeaderHeight; }
 void ApplyWindowRegion(HWND hwnd) {
     HRGN rgn = CreateRoundRectRgn(0, 0, BoardWidth() + 1, BoardHeight() + 1, 14, 14);
     if (rgn && SetWindowRgn(hwnd, rgn, TRUE) == 0) DeleteObject(rgn);
+    RemoveWindowSelectionBorder(hwnd);
+}
+
+void RemoveWindowSelectionBorder(HWND hwnd) {
+    auto setAttr = GetDwmSetWindowAttribute();
+    if (setAttr) {
+        COLORREF borderColor = kDwmColorNone;
+        setAttr(hwnd, kDwmwaBorderColor, &borderColor, sizeof(borderColor));
+    }
 }
 
 void FitBoardToClient(HWND hwnd, int clientWidth, int clientHeight) {
@@ -131,8 +157,6 @@ void ShowSettingsMenu(HWND hwnd, int x, int y) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     }
 
-    AppendMenuW(menu, MF_STRING | (Detail::IsAlwaysOnTop() ? MF_CHECKED : MF_UNCHECKED),
-                ID_MENU_TOGGLE_TOPMOST, L"항상 위에 표시");
     AppendMenuW(menu, MF_STRING, ID_MENU_RESET_BOARD, L"보드 크기 초기화");
 
     POINT pt{x, y};
@@ -147,7 +171,6 @@ void ShowSettingsMenu(HWND hwnd, int x, int y) {
     else if (cmd == ID_MENU_THEME_MONSTERBALL) Detail::SetTheme(hwnd, Detail::ThemeKind::MonsterBall);
     else if (cmd == ID_MENU_THEME_ANCIENT)  Detail::SetTheme(hwnd, Detail::ThemeKind::Ancient);
     else if (cmd == ID_MENU_THEME_RPG)      Detail::SetTheme(hwnd, Detail::ThemeKind::Rpg);
-    else if (cmd == ID_MENU_TOGGLE_TOPMOST) Detail::SetAlwaysOnTopFlag(hwnd, !Detail::IsAlwaysOnTop());
     else if (cmd == ID_MENU_RESET_BOARD)    ResetBoardSize(hwnd);
 }
 
